@@ -18,19 +18,20 @@ function Login() {
   }
   const handleSubmit=(event)=>{
     event.preventDefault();
-    
+    const registerdata=location.state
     console.log("login page",logindata)
     alert("Login Successfully")
     navigate("/dashboard",{state:logindata})
 
-  
-  const registerdata=location.state
-  if(logindata.username==registerdata.name && logindata.password==registerdata.password){
+  if(
+    logindata.username==registerdata.name && 
+    logindata.password==registerdata.password){
     console.log("if sucess")
     navigate("/dashboard",{state:logindata})
   }
-  else
+  else{
     console.log("Error")
+  }  
 }
   return (
     
