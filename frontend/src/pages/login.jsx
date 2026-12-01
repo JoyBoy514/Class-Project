@@ -1,11 +1,12 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom";
 import { useLocation } from "react-router-dom";
+import API from "../components/formschema/api"
 function Login() {
   const location=useLocation();
   const navigate=useNavigate();
   const[logindata , setLogindata]=useState({
-    username:" ",
+    email:" ",
     password:" "
   })
   
@@ -16,23 +17,23 @@ function Login() {
       [e.target.name] : e.target.value
     })
   }
-  const handleSubmit=(event)=>{
-    event.preventDefault();
-    const registerdata=location.state
-    console.log("login page",logindata)
-    alert("Login Successfully")
-    navigate("/dashboard",{state:logindata})
+  const handleSubmit=async(Event)=>{
+    Event.preventDefault();
+   try{
+    const response= await API.post("/api/users/login",logindata)
+    if (response.data.success===true){
+      alert("login success");
+      navigate("/dashboard",{state:response.data.user})
 
-  if(
-    logindata.username==registerdata.name && 
-    logindata.password==registerdata.password){
-    console.log("if sucess")
-    navigate("/dashboard",{state:logindata})
+    }
+
+   }catch(error){
+    console.log(error.response.data)
+   }
+
+
   }
-  else{
-    console.log("Error")
-  }  
-}
+
   return (
     
     <>
