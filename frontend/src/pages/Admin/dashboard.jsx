@@ -48,6 +48,6 @@ function Admindashboard() {
             </tbody>
             </div>
      );
-}   
-
+}
+   
 export default Admindashboard;

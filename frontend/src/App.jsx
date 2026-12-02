@@ -10,7 +10,7 @@ import Team from './pages/team'
 import Register from './pages/register'
 import Admin from './pages/Admin/adminlayout'
 import AdminDashboard from "./pages/Admin/dashboard"
-import AdminSettings from "./pages/Admin/settings"
+import AdminSettings from "../../backend/settings"
 import AdminDetails from "./pages/Admin/userdetails"
 function App() {
   return (
