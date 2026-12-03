@@ -17,6 +17,7 @@ import API from "../components/formschema/api";
               if(response.data.success===true){
                 navigate("/",{state:data})
               }else{
+                
                 console.log(response.data)
               }
 
