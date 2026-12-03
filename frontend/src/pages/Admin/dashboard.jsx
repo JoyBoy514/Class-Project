@@ -1,6 +1,6 @@
 import  { useEffect, useState } from 'react';
 import API from '../../components/formschema/api';
-function Admindashboard() {
+function AdminDashboard() {
     const [userData, setUserData] = useState([]);
 
     useEffect(() => {
@@ -28,11 +28,13 @@ function Admindashboard() {
         <div>
             <h1>Admin Dashboard</h1>
             <thead>
+                <tr>
                 <th>S.no</th>
                 <th>user</th>
                 <th>name</th>
                 <th>email</th>
                 <th>age</th>
+                </tr>
             </thead>
 
             <tbody>
@@ -50,4 +52,4 @@ function Admindashboard() {
      );
 }
    
-export default Admindashboard;
+export default AdminDashboard;
