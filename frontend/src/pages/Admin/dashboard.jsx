@@ -11,6 +11,7 @@ function AdminDashboard() {
         const response = await API.get("/api/users/getusers");
          if(response.data.success === true){
             setUserData(response.data.data);
+            
         }
         else{
             console.log(response.data.message)
