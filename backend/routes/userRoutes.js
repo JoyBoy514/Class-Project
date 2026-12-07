@@ -3,7 +3,7 @@ const router = express.Router();
 
 const {getUserbyId}=require("../controller/userController");
 const authmiddleware=require("../middleware/authmiddleware");
-const authorizedrole=require("../middleware/rolemiddleware");
+const authorizedrole=require("../middleware/rolemiddleware.js");
 
 router.get("/getUserbyId",
     authmiddleware,

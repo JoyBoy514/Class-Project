@@ -13,7 +13,7 @@ import API from "../components/formschema/api";
     const onSubmit=async(data)=>{
     console.log(data)
     try{
-              const response= await API.post("api/auth/register",data)
+              const response= await API.post("/api/auth/register",data)
               if(response.data.success===true){
                 navigate("/",{state:data})
               }else{
@@ -32,7 +32,7 @@ import API from "../components/formschema/api";
         </div>
         <div className="w-full max-w-2xl"></div>
     <form onSubmit={handleSubmit(onSubmit)}
-    className="w-full max-w-xl space-y-3 rounded-[34px] bg-white p-10 shadow-2xl">
+    className="w-full max-w-xl space-y-3 rounded-[34pxa] bg-white p-10 shadow-2xl">
 
       <h1 
       className="mb-6 text-center text-2xl font-bold text-blue-600">

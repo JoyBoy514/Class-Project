@@ -13,5 +13,15 @@ const getUserbyId = async(req,res) => {
             message: error.message
         })
     }
+    const updateduserprofile=aync(req,res,next)=>{
+        try{
+            const{name,email,age}=req.body
+            const update={}
+            if(name!==undefined ) update.newname=name;
+            if(email!==undefined ) update.newemail=email;
+            if(age!==undefined ) update.newage=age;
+
+        }
+    }
 }
 module.exports={getUserbyId}
