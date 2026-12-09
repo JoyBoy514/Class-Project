@@ -9,6 +9,10 @@ connectDB()
 
 const errormiddleware=require("./middleware/errorhandlingmiddleware")
 const app = express()
+const allowedorigins = [
+    "http://localhost:5173",
+    "https://class-project-nine.vercel.app"
+]
 
 app.use(cors())
 app.use(express.json())
