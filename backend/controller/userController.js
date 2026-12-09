@@ -1,29 +1,26 @@
-const User =require("../models/user")
-const { PutObjectCommand } = require("@aws-sdk/client-s3");
+const User = require("../models/user")
+const { PutObjectCommand, GetObjectCommand } = require("@aws-sdk/client-s3");
 const crypto = require("crypto");
 const s3 = require("../config/s3");
-
-const { GetObjectCommand } = require("@aws-sdk/client-s3");
-
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
-const getUserbyId = async(req,res) => {
-    try{
-        const users = await User.find().select("-password")
-        res.status(200).json({
-            success: true,
-            message: "data fetched",
-            data: users
-        })
-    } catch(error){
-        res.status(500).json({
-            success: false,
-            message: error.message
-        })
-    }
+const getUserbyId = async (req, res) => {
+  try {
+    const users = await User.find().select("-password")
+    res.status(200).json({
+      success: true,
+      message: "data fetched",
+      data: users
+    })
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message
+    })
+  }
 }
 
-const uploadProfilePhoto = async (req, res) => {
+const uploadProfilePhoto = async (req, res, next) => {
   try {
     // Check whether an image was uploaded
     if (!req.file) {
@@ -47,20 +44,20 @@ const uploadProfilePhoto = async (req, res) => {
 
     await s3.send(command);
     const updatedUser = await User.findByIdAndUpdate(
-        req.user.id,
-        {
-            profilePhotoKey: fileName
-        },
-        {
-            new: true
-        }
+      req.user.id,
+      {
+        profilePhotoKey: fileName
+      },
+      {
+        new: true
+      }
     );
     if (!updatedUser) {
-        return res.status(404).json({
+      return res.status(404).json({
         success: false,
         message: "User not found"
-    });
-}
+      });
+    }
     return res.status(200).json({
       success: true,
       message: "Profile photo uploaded successfully",
@@ -69,8 +66,7 @@ const uploadProfilePhoto = async (req, res) => {
 
   } catch (error) {
     console.error("Profile photo upload error:", error);
-
-   next(error)
+    next(error);
   }
 };
 
@@ -121,4 +117,5 @@ const getProfilePhoto = async (req, res) => {
     });
   }
 };
-module.exports={getUserbyId,uploadProfilePhoto,getProfilePhoto}
+
+module.exports = { getUserbyId, uploadProfilePhoto, getProfilePhoto }
