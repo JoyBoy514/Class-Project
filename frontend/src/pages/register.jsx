@@ -1,30 +1,31 @@
-import { useNavigate} from "react-router-dom";
-import {registerschema} from "../components/formschema/registerschema";
+import { useNavigate } from "react-router-dom";
+import { registerschema } from "../components/formschema/registerschema";
 import { useForm } from "react-hook-form";
-import {zodResolver} from "@hookform/resolvers/zod";
+import { zodResolver } from "@hookform/resolvers/zod";
 import API from "../components/formschema/api";
 
- function Register(){
-    const navigate=useNavigate();
-    const {register, handleSubmit, formState:{errors}}=useForm({
-        resolver: zodResolver(registerschema)
-    })
+function Register() {
+  const navigate = useNavigate();
+  const { register, handleSubmit, formState: { errors } } = useForm({
+    resolver: zodResolver(registerschema)
+  })
 
-    const onSubmit=async(data)=>{
+  const onSubmit = async (data) => {
     console.log(data)
-    try{
-              const response= await API.post("/api/auth/register",data)
-              if(response.data.success===true){
-                navigate("/",{state:data})
-              }else{
-                
-                console.log(response.data)
-              }
-
-          }catch(error){
-                     console.log(error)
-       }
+    try {
+      const response = await API.post("/api/auth/register", data)
+      if (response.data.success === true) {
+        alert("Registration successful");
+        navigate("/", { state: data })
+      } else {
+        console.log(response.data)
+        alert(response.data.message || "Registration failed")
       }
+    } catch (error) {
+      console.log(error.response?.data || error.message)
+      alert(error.response?.data?.message || "Registration failed")
+    }
+  }
     return(
        <main className=" min-h-screen flex items-center justify-center bg-cyan-100">
         <div>

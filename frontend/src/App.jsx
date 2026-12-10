@@ -12,6 +12,7 @@ import Admin from './pages/Admin/adminlayout'
 import AdminDashboard from "./pages/Admin/dashboard"
 import AdminSettings from "./pages/Admin/settings"
 import AdminDetails from "./pages/Admin/userdetails"
+
 function App() {
   return (
     <BrowserRouter>
@@ -30,12 +31,9 @@ function App() {
           <Route path ="settings" element={<AdminSettings/>}/>
           <Route path ="userdetails" element={<AdminDetails/>}/>
         </Route>
-
-
       </Routes>
     </BrowserRouter>
   )
 }
-
 
 export default App;

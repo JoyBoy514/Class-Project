@@ -1,48 +1,49 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom";
-import { useLocation } from "react-router-dom";
 import API from "../components/formschema/api";
-import {jwtDecode} from "jwt-decode";
+import { jwtDecode } from "jwt-decode";
+
 function Login() {
-  const location=useLocation();
-  const navigate=useNavigate();
-  const[logindata , setLogindata]=useState({
-    email:" ",
-    password:" "
+  const navigate = useNavigate();
+  const [logindata, setLogindata] = useState({
+    email: "",
+    password: ""
   })
-  
-  function handlechange(e){
-    e.preventDefault();
+
+  function handlechange(e) {
     setLogindata({
       ...logindata,
-      [e.target.name] : e.target.value
+      [e.target.name]: e.target.value
     })
   }
-  const handleSubmit=async(Event)=>{
+
+  const handleSubmit = async (Event) => {
     Event.preventDefault();
-   try{
-    const response= await API.post("/api/auth/login",logindata)
-    if (response.data.success===true){
-      localStorage.setItem("token",response.data.user.token)
-      const decode=jwtDecode(response.data.user.token)
-      console.log(decode)
-      if(decode.role==="admin"){
-      alert("login success");
-      navigate("/Admin/dashboard",{state:response.data.user})
-      }  
+    try {
+      const response = await API.post("/api/auth/login", logindata)
+      console.log("Login response:", response.data);
+
+      if (response.data.success === true) {
+        localStorage.setItem("token", response.data.user.token)
+        localStorage.setItem("user", JSON.stringify(response.data.user))
+        const decode = jwtDecode(response.data.user.token)
+        console.log(decode)
+
+        alert("login success");
+        if (decode.role === "admin") {
+          navigate("/admin/dashboard", { state: response.data.user })
+        } else {
+          navigate("/dashboard", { state: response.data.user })
+        }
+      } else {
+        alert(response.data.message || "Login failed")
+      }
+    } catch (error) {
+      console.log(error.response?.data || error.message)
+      alert(error.response?.data?.message || "Login failed")
     }
-    else{
-      alert("login success");
-      navigate("/dashboard",{state: response.data.user})
-    }
-    console.log("Login response:" ,response.data);
-
-   }catch(error){
-    console.log(error.response.data)
-   }
-
-
   }
+
 
   return (
     
@@ -56,19 +57,33 @@ function Login() {
     */}
   
     <form onSubmit={handleSubmit}
-      className="min-h-screen flex flex-col items-center justify-center gap-5 bg-cyan-100 p-6">
-      
+        className="min-h-screen flex flex-col items-center justify-center gap-5 bg-cyan-100 p-6">
+
+        <h1 className="text-2xl font-bold text-blue-600">Login</h1>
+
         <label>Email</label>
-    <input type="email" required placeholder="Enter email address" name="email" onChange ={handlechange}
-    className="h-14 w-full max-w-md rounded-xl border-2 border-blue-200 bg-white px-5 text-lg text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-200" />  
-    
+        <input
+          type="email"
+          required placeholder="Enter email address"
+          name="email"
+          value={logindata.email}
+          onChange={handlechange}
+          className="h-14 w-full max-w-md rounded-xl border-2 border-blue-200 bg-white px-5 text-lg text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-200"
+        />
+
         <label>Password</label>
-    <input type="password" required placeholder="Enter password" name="password" onChange ={handlechange}
-    className="h-14 w-full max-w-md rounded-xl border-2 border-blue-200 bg-white px-5 text-lg text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-200" />
-    
-    <button type="submit" 
-    className="h-14 w-full max-w-md rounded-xl bg-blue-600 text-lg font-bold text-white shadow-lg shadow-blue-300 hover:bg-blue-700"
-    >Submit</button>
+        <input
+          type="password"
+          required placeholder="Enter password"
+          name="password"
+          value={logindata.password}
+          onChange={handlechange}
+          className="h-14 w-full max-w-md rounded-xl border-2 border-blue-200 bg-white px-5 text-lg text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-200"
+        />
+
+        <button type="submit"
+          className="h-14 w-full max-w-md rounded-xl bg-blue-600 text-lg font-bold text-white shadow-lg shadow-blue-300 hover:bg-blue-700"
+        >Submit</button>
 
     </form> 
     </>

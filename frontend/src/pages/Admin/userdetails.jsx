@@ -1,56 +1,59 @@
+import { useEffect, useState } from 'react';
+import API from '../../components/formschema/api';
+
 function AdminDetails() {
-   const [userData, setUserData] = useState([]);
+    const [userData, setUserData] = useState([]);
 
     useEffect(() => {
-
         const getdata = async () => {
-        try {
-            const token=localStorage.getItem("token")
-        const response = await API.get("/api/users/getuserbyId",{
-            headers:{
-                Authorization:`Bearer $(token)`
+            try {
+                const token = localStorage.getItem("token");
+                const response = await API.get("/api/users/getUserbyId", {
+                    headers: {
+                        Authorization: `Bearer ${token}`
+                    }
+                });
+
+                if (response.data.success === true) {
+                    setUserData(response.data.data);
+                } else {
+                    console.log(response.data.message);
+                }
+            } catch (error) {
+                console.error(error.response?.data || error.message);
             }
-        });
-        
-         if(response.data.success === true){
-            setUserData(response.data.data);
         }
-        else{
-            console.log(response.data.message)
-        }
-    }catch(error){
-        console.error(error.response.data)
-       
-    }
+        getdata();
+    }, []);
 
-    }
-        getdata()
-    },[]);
-
-    return ( 
-        <div>
-            <h1>Admin Dashboard</h1>
-            <thead>
-                <th>S.no</th>
-                <th>user</th>
-                <th>name</th>
-                <th>email</th>
-                <th>age</th>
-            </thead>
-
-            <tbody>
-                {userData.map((user, index) => (
-                    <tr key={user._id}>
-                        <td>{index + 1}</td>
-                        <td>{user._id}</td>
-                        <td>{user.name}</td>
-                        <td>{user.email}</td>
-                        <td>{user.age}</td>
+    return (
+        <div className="rounded-xl bg-white p-6 shadow">
+            <h1 className="mb-4 text-2xl font-bold text-blue-600">User Details</h1>
+            <table className="w-full border-collapse border border-gray-300 text-left">
+                <thead>
+                    <tr className="bg-gray-100">
+                        <th className="border border-gray-300 p-2">S.no</th>
+                        <th className="border border-gray-300 p-2">user</th>
+                        <th className="border border-gray-300 p-2">name</th>
+                        <th className="border border-gray-300 p-2">email</th>
+                        <th className="border border-gray-300 p-2">age</th>
                     </tr>
-                ))}
-            </tbody>
-            </div>
-     );
+                </thead>
+
+                <tbody>
+                    {userData.map((user, index) => (
+                        <tr key={user._id}>
+                            <td className="border border-gray-300 p-2">{index + 1}</td>
+                            <td className="border border-gray-300 p-2">{user._id}</td>
+                            <td className="border border-gray-300 p-2">{user.name}</td>
+                            <td className="border border-gray-300 p-2">{user.email}</td>
+                            <td className="border border-gray-300 p-2">{user.age}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
 }
 
 export default AdminDetails;
