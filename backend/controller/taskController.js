@@ -1,8 +1,18 @@
 const mongoose = require("mongoose");
 const Task = require("../models/task");
 const { TASK_STATUSES, TASK_PRIORITIES } = require("../models/task");
+const Project = require("../models/project");
+const Team = require("../models/team");
+const User = require("../models/user");
+const {
+  isManagerOrAdmin,
+  isAdmin,
+  isTeamLead,
+  isTeamMember,
+  toIdString,
+} = require("../utils/permissions");
 
-const ALLOWED_ROLES = ["user", "admin"];
+const ALLOWED_ROLES = ["user", "manager", "admin"];
 
 function ensureAuthorizedUser(req, res) {
   if (!req.user || !req.user.id) {
@@ -23,11 +33,21 @@ function ensureAuthorizedUser(req, res) {
 
   return {
     userId: req.user.id,
+    role: req.user.role,
     isAdmin: req.user.role === "admin",
+    isManager: isManagerOrAdmin(req.user),
   };
 }
 
-function buildTaskPayload(body, { isUpdate = false } = {}) {
+function populateTaskQuery(query) {
+  return query
+    .populate("owner", "name email role")
+    .populate("project", "name status priority deadline assignedTeam")
+    .populate("team", "name status teamLead")
+    .populate("assignedTo", "name email role");
+}
+
+async function buildTaskPayload(body, { isUpdate = false } = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "Invalid request payload" };
   }
@@ -90,15 +110,73 @@ function buildTaskPayload(body, { isUpdate = false } = {}) {
     }
   }
 
+  if (body.progress !== undefined) {
+    const num = Number(body.progress);
+    if (Number.isNaN(num) || num < 0 || num > 100) {
+      return { error: "Progress must be a number between 0 and 100" };
+    }
+    payload.progress = Math.round(num);
+  } else if (payload.status === "completed") {
+    payload.progress = 100;
+  }
+
+  if (body.project !== undefined) {
+    if (body.project === null || body.project === "") {
+      payload.project = null;
+    } else {
+      if (!mongoose.Types.ObjectId.isValid(body.project)) {
+        return { error: "Invalid project ID" };
+      }
+      const projectDoc = await Project.findById(body.project);
+      if (!projectDoc) {
+        return { error: "Selected project not found" };
+      }
+      payload.project = projectDoc._id;
+      if (projectDoc.assignedTeam && body.team === undefined) {
+        payload.team = projectDoc.assignedTeam;
+      }
+    }
+  }
+
+  if (body.team !== undefined) {
+    if (body.team === null || body.team === "") {
+      payload.team = null;
+    } else {
+      if (!mongoose.Types.ObjectId.isValid(body.team)) {
+        return { error: "Invalid team ID" };
+      }
+      const teamDoc = await Team.findById(body.team);
+      if (!teamDoc) {
+        return { error: "Selected team not found" };
+      }
+      payload.team = teamDoc._id;
+    }
+  }
+
+  if (body.assignedTo !== undefined) {
+    if (body.assignedTo === null || body.assignedTo === "") {
+      payload.assignedTo = null;
+    } else {
+      if (!mongoose.Types.ObjectId.isValid(body.assignedTo)) {
+        return { error: "Invalid assignee ID" };
+      }
+      const assignee = await User.findById(body.assignedTo).select("_id");
+      if (!assignee) {
+        return { error: "Assigned teammate not found" };
+      }
+      payload.assignedTo = assignee._id;
+    }
+  }
+
+  if (body.isPrivate !== undefined) {
+    payload.isPrivate = Boolean(body.isPrivate);
+  }
+
   if (isUpdate && Object.keys(payload).length === 0) {
     return { error: "Provide at least one valid task field to update" };
   }
 
   return { payload };
-}
-
-function buildTaskFilter(taskId, auth) {
-  return auth.isAdmin ? { _id: taskId } : { _id: taskId, owner: auth.userId };
 }
 
 function handleControllerError(res, error) {
@@ -116,12 +194,35 @@ function handleControllerError(res, error) {
   });
 }
 
+async function canAccessTask(task, user) {
+  if (isAdmin(user)) return true;
+  const uid = toIdString(user.id);
+  if (toIdString(task.owner) === uid) return true;
+  if (task.isPrivate) return false;
+  if (toIdString(task.assignedTo) === uid) return true;
+  if (task.team) {
+    const team = await Team.findById(task.team).lean();
+    if (team && isTeamMember(team, uid)) {
+      if (task.project) {
+        const project = await Project.findById(task.project).lean();
+        if (project && !["Active", "Completed"].includes(project.status)) {
+          return isManagerOrAdmin(user) || toIdString(project.createdBy) === uid;
+        }
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 const createTask = async (req, res) => {
   try {
     const auth = ensureAuthorizedUser(req, res);
     if (!auth) return;
 
-    const { payload, error } = buildTaskPayload(req.body, { isUpdate: false });
+    const { payload, error } = await buildTaskPayload(req.body, {
+      isUpdate: false,
+    });
     if (error) {
       return res.status(400).json({
         success: false,
@@ -129,20 +230,34 @@ const createTask = async (req, res) => {
       });
     }
 
-    // Always bind owner from verified JWT user ID, ignoring any client-supplied owner/userId.
+    // Determine privacy: shared if attached to a project, team, or assignee
+    if (payload.project || payload.team || payload.assignedTo) {
+      payload.isPrivate = false;
+    } else if (payload.isPrivate === undefined) {
+      payload.isPrivate = true;
+    }
+
+    if (payload.team && payload.assignedTo) {
+      const teamDoc = await Team.findById(payload.team).lean();
+      if (teamDoc && !isTeamMember(teamDoc, payload.assignedTo)) {
+        return res.status(400).json({
+          success: false,
+          message: "Assigned teammate must be a member of the selected team",
+        });
+      }
+    }
+
     const task = await Task.create({
       ...payload,
       owner: auth.userId,
     });
 
-    if (auth.isAdmin) {
-      await task.populate("owner", "name email role");
-    }
+    const populatedTask = await populateTaskQuery(Task.findById(task._id));
 
     return res.status(201).json({
       success: true,
       message: "Task created successfully",
-      data: task,
+      data: populatedTask,
     });
   } catch (error) {
     return handleControllerError(res, error);
@@ -154,14 +269,95 @@ const getMyTasks = async (req, res) => {
     const auth = ensureAuthorizedUser(req, res);
     if (!auth) return;
 
-    const filter = auth.isAdmin ? {} : { owner: auth.userId };
-    let query = Task.find(filter).sort({ createdAt: -1 });
+    const { projectId, teamId, assignedTo, status, priority, scope } =
+      req.query || {};
 
-    if (auth.isAdmin) {
-      query = query.populate("owner", "name email role");
+    let baseFilter = {};
+
+    if (!auth.isAdmin) {
+      const userTeams = await Team.find({
+        $or: [{ teamLead: auth.userId }, { "members.user": auth.userId }],
+      })
+        .select("_id")
+        .lean();
+      const userTeamIds = userTeams.map((t) => t._id);
+
+      // Projects that are NOT yet Active or Completed should not expose tasks to regular team members
+      const inactiveProjects = await Project.find({
+        status: { $nin: ["Active", "Completed"] },
+        createdBy: { $ne: auth.userId },
+      })
+        .select("_id")
+        .lean();
+      const hiddenProjectIds = inactiveProjects.map((p) => p._id);
+
+      baseFilter = {
+        $and: [
+          {
+            $or: [
+              { owner: auth.userId },
+              { isPrivate: false, assignedTo: auth.userId },
+              { isPrivate: false, team: { $in: userTeamIds } },
+            ],
+          },
+          ...(hiddenProjectIds.length > 0
+            ? [
+                {
+                  $or: [
+                    { project: null },
+                    { project: { $nin: hiddenProjectIds } },
+                    { owner: auth.userId },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      };
     }
 
-    const tasks = await query;
+    const andConditions = [baseFilter];
+
+    if (projectId && mongoose.Types.ObjectId.isValid(projectId)) {
+      andConditions.push({ project: projectId });
+    }
+    if (teamId && mongoose.Types.ObjectId.isValid(teamId)) {
+      andConditions.push({ team: teamId });
+    }
+    if (assignedTo === "unassigned") {
+      andConditions.push({ assignedTo: null });
+    } else if (assignedTo && mongoose.Types.ObjectId.isValid(assignedTo)) {
+      andConditions.push({ assignedTo });
+    }
+    if (status && TASK_STATUSES.includes(status)) {
+      andConditions.push({ status });
+    }
+    if (priority && TASK_PRIORITIES.includes(priority)) {
+      andConditions.push({ priority });
+    }
+    if (scope === "private") {
+      andConditions.push({ isPrivate: true, owner: auth.userId });
+    } else if (scope === "my") {
+      andConditions.push({
+        $or: [{ owner: auth.userId }, { assignedTo: auth.userId }],
+      });
+    } else if (scope === "team") {
+      andConditions.push({ isPrivate: false, team: { $ne: null } });
+    } else if (scope === "project") {
+      andConditions.push({ isPrivate: false, project: { $ne: null } });
+    } else if (scope === "unassigned") {
+      andConditions.push({
+        isPrivate: false,
+        assignedTo: null,
+        $or: [{ project: { $ne: null } }, { team: { $ne: null } }],
+      });
+    }
+
+    const finalFilter =
+      andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+
+    const tasks = await populateTaskQuery(
+      Task.find(finalFilter).sort({ createdAt: -1 })
+    );
 
     return res.status(200).json({
       success: true,
@@ -190,16 +386,19 @@ const getTaskById = async (req, res) => {
       });
     }
 
-    let query = Task.findOne(buildTaskFilter(id, auth));
-    if (auth.isAdmin) {
-      query = query.populate("owner", "name email role");
-    }
-
-    const task = await query;
+    const task = await populateTaskQuery(Task.findById(id));
     if (!task) {
       return res.status(404).json({
         success: false,
         message: "Task not found",
+      });
+    }
+
+    const allowed = await canAccessTask(task, req.user);
+    if (!allowed) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to view this task",
       });
     }
 
@@ -225,7 +424,39 @@ const updateTask = async (req, res) => {
       });
     }
 
-    const { payload, error } = buildTaskPayload(req.body, { isUpdate: true });
+    const existingTask = await Task.findById(id);
+    if (!existingTask) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found",
+      });
+    }
+
+    const uid = toIdString(auth.userId);
+    const isOwner = toIdString(existingTask.owner) === uid;
+    const isAssignee = toIdString(existingTask.assignedTo) === uid;
+    let isLeadOfTaskTeam = false;
+    if (existingTask.team) {
+      const teamDoc = await Team.findById(existingTask.team).lean();
+      isLeadOfTaskTeam = isTeamLead(teamDoc, uid);
+    }
+
+    if (
+      !auth.isAdmin &&
+      !auth.isManager &&
+      !isOwner &&
+      !isLeadOfTaskTeam &&
+      !(isAssignee && !existingTask.isPrivate)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to update this task",
+      });
+    }
+
+    const { payload, error } = await buildTaskPayload(req.body, {
+      isUpdate: true,
+    });
     if (error) {
       return res.status(400).json({
         success: false,
@@ -233,22 +464,57 @@ const updateTask = async (req, res) => {
       });
     }
 
-    let query = Task.findOneAndUpdate(
-      buildTaskFilter(id, auth),
-      { $set: payload },
-      { new: true, runValidators: true }
-    );
-    if (auth.isAdmin) {
-      query = query.populate("owner", "name email role");
-    }
-
-    const updatedTask = await query;
-    if (!updatedTask) {
-      return res.status(404).json({
+    // Only admin, manager, owner, or team lead can reassign tasks to another teammate
+    if (
+      payload.assignedTo !== undefined &&
+      toIdString(payload.assignedTo) !== toIdString(existingTask.assignedTo) &&
+      !auth.isAdmin &&
+      !auth.isManager &&
+      !isOwner &&
+      !isLeadOfTaskTeam
+    ) {
+      return res.status(403).json({
         success: false,
-        message: "Task not found",
+        message: "Only the team lead, manager, or task owner can reassign tasks",
       });
     }
+
+    const effectiveTeam =
+      payload.team !== undefined ? payload.team : existingTask.team;
+    const effectiveProject =
+      payload.project !== undefined ? payload.project : existingTask.project;
+    const effectiveAssignee =
+      payload.assignedTo !== undefined
+        ? payload.assignedTo
+        : existingTask.assignedTo;
+
+    if (effectiveTeam && effectiveAssignee) {
+      const teamDoc = await Team.findById(effectiveTeam).lean();
+      if (teamDoc && !isTeamMember(teamDoc, effectiveAssignee)) {
+        return res.status(400).json({
+          success: false,
+          message: "Assigned teammate must be a member of the task's team",
+        });
+      }
+    }
+
+    if (effectiveProject || effectiveTeam || effectiveAssignee) {
+      payload.isPrivate = false;
+    } else if (
+      payload.project === null &&
+      payload.team === null &&
+      payload.assignedTo === null
+    ) {
+      payload.isPrivate = true;
+    }
+
+    const updatedTask = await populateTaskQuery(
+      Task.findByIdAndUpdate(
+        id,
+        { $set: payload },
+        { new: true, runValidators: true }
+      )
+    );
 
     return res.status(200).json({
       success: true,
@@ -273,13 +539,30 @@ const deleteTask = async (req, res) => {
       });
     }
 
-    const deletedTask = await Task.findOneAndDelete(buildTaskFilter(id, auth));
-    if (!deletedTask) {
+    const existingTask = await Task.findById(id);
+    if (!existingTask) {
       return res.status(404).json({
         success: false,
         message: "Task not found",
       });
     }
+
+    const uid = toIdString(auth.userId);
+    const isOwner = toIdString(existingTask.owner) === uid;
+    let isLeadOfTaskTeam = false;
+    if (existingTask.team) {
+      const teamDoc = await Team.findById(existingTask.team).lean();
+      isLeadOfTaskTeam = isTeamLead(teamDoc, uid);
+    }
+
+    if (!auth.isAdmin && !auth.isManager && !isOwner && !isLeadOfTaskTeam) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to delete this task",
+      });
+    }
+
+    const deletedTask = await Task.findByIdAndDelete(id);
 
     return res.status(200).json({
       success: true,

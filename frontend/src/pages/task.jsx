@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { jwtDecode } from "jwt-decode";
-import API from "../components/formschema/api";
+import API, { getStoredToken } from "../components/api";
+import AppNav, { getAuthSession } from "../components/AppNav";
+import { PriorityBadge, StatusBadge } from "../components/StatusBadge";
+import ConfirmModal from "../components/ConfirmModal";
 
 const INITIAL_FORM = {
   title: "",
@@ -9,30 +11,21 @@ const INITIAL_FORM = {
   status: "pending",
   priority: "medium",
   dueDate: "",
+  progress: 0,
+  taskMode: "private", // "private" | "shared"
+  project: "",
+  team: "",
+  assignedTo: "",
 };
 
-const STATUS_BADGE_STYLES = {
-  pending: "bg-slate-100 text-slate-700 border-slate-300",
-  "in-progress": "bg-blue-100 text-blue-700 border-blue-300",
-  completed: "bg-emerald-100 text-emerald-700 border-emerald-300",
-};
-
-const PRIORITY_BADGE_STYLES = {
-  low: "bg-cyan-100 text-cyan-800 border-cyan-300",
-  medium: "bg-amber-100 text-amber-800 border-amber-300",
-  high: "bg-rose-100 text-rose-700 border-rose-300",
-};
-
-function getJwtRole() {
-  const token = localStorage.getItem("token");
-  if (!token) return null;
-  try {
-    const decoded = jwtDecode(token);
-    return decoded?.role || null;
-  } catch {
-    return null;
-  }
-}
+const TABS = [
+  { key: "all", label: "All Visible" },
+  { key: "my", label: "My Tasks" },
+  { key: "team", label: "Team Tasks" },
+  { key: "project", label: "Project Tasks" },
+  { key: "unassigned", label: "Unassigned Tasks" },
+  { key: "private", label: "Private Personal Tasks" },
+];
 
 function formatDateInput(value) {
   if (!value) return "";
@@ -48,30 +41,62 @@ function formatDisplayDate(value) {
   return parsed.toLocaleDateString();
 }
 
+function isTaskOverdue(task) {
+  if (!task.dueDate || task.status === "completed") return false;
+  return new Date(task.dueDate) < new Date();
+}
+
 function Task() {
   const navigate = useNavigate();
+  const { user, isAdmin } = getAuthSession();
 
   const [tasks, setTasks] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [teams, setTeams] = useState([]);
+  const [directory, setDirectory] = useState([]);
+
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [editingTaskId, setEditingTaskId] = useState(null);
-  const [isAdmin, setIsAdmin] = useState(() => getJwtRole() === "admin");
+
+  // Tabs & Filters
+  const [activeTab, setActiveTab] = useState("all");
+  const [filterProject, setFilterProject] = useState("");
+  const [filterTeam, setFilterTeam] = useState("");
+  const [filterAssignee, setFilterAssignee] = useState("");
+  const [filterStatus, setFilterStatus] = useState("");
+  const [filterPriority, setFilterPriority] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
-  const loadTasks = useCallback(async () => {
-    const response = await API.get("/api/tasks");
-    if (response.data?.success) {
-      setTasks(Array.isArray(response.data.data) ? response.data.data : []);
-      if (typeof response.data.isAdmin === "boolean") {
-        setIsAdmin(response.data.isAdmin);
-      }
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    const [tasksRes, projectsRes, teamsRes, usersRes] = await Promise.all([
+      API.get("/api/tasks"),
+      API.get("/api/projects"),
+      API.get("/api/teams"),
+      API.get("/api/users/directory"),
+    ]);
+
+    if (tasksRes.data?.success) {
+      setTasks(Array.isArray(tasksRes.data.data) ? tasksRes.data.data : []);
       setErrorMessage("");
     } else {
-      setErrorMessage(response.data?.message || "Failed to load tasks");
+      setErrorMessage(tasksRes.data?.message || "Failed to load tasks");
+    }
+
+    if (projectsRes.data?.success) {
+      setProjects(projectsRes.data.data || []);
+    }
+    if (teamsRes.data?.success) {
+      setTeams(teamsRes.data.data || []);
+    }
+    if (usersRes.data?.success) {
+      setDirectory(usersRes.data.data || []);
     }
   }, []);
 
@@ -79,24 +104,18 @@ function Task() {
     setLoading(true);
     setErrorMessage("");
     try {
-      await loadTasks();
+      await loadAll();
     } catch (error) {
-      const status = error.response?.status;
       setErrorMessage(
         error.response?.data?.message || "Unable to load tasks right now."
       );
-      if (status === 401) {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-        navigate("/", { replace: true });
-      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
+    const token = getStoredToken();
     if (!token) {
       navigate("/", { replace: true });
       return;
@@ -105,46 +124,58 @@ function Task() {
     let cancelled = false;
     (async () => {
       try {
-        await loadTasks();
+        await loadAll();
       } catch (error) {
         if (cancelled) return;
-        const status = error.response?.status;
         setErrorMessage(
           error.response?.data?.message || "Unable to load tasks right now."
         );
-        if (status === 401) {
-          localStorage.removeItem("token");
-          localStorage.removeItem("user");
-          navigate("/", { replace: true });
-        }
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [loadTasks, navigate]);
+  }, [loadAll, navigate]);
 
   function handleChange(event) {
     const { name, value } = event.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
+    setFormData((prev) => {
+      const next = { ...prev, [name]: value };
+      if (name === "project" && value) {
+        const proj = projects.find((p) => p._id === value);
+        if (proj?.assignedTeam?._id) {
+          next.team = proj.assignedTeam._id;
+        }
+      }
+      if (name === "team") {
+        next.assignedTo = "";
+      }
+      if (name === "status" && value === "completed") {
+        next.progress = 100;
+      }
+      return next;
+    });
   }
 
   function handleEditStart(task) {
     setEditingTaskId(task._id);
+    const isShared = Boolean(
+      !task.isPrivate || task.project || task.team || task.assignedTo
+    );
     setFormData({
       title: task.title || "",
       description: task.description || "",
       status: task.status || "pending",
       priority: task.priority || "medium",
       dueDate: formatDateInput(task.dueDate),
+      progress: task.progress ?? (task.status === "completed" ? 100 : 0),
+      taskMode: isShared ? "shared" : "private",
+      project: task.project?._id || task.project || "",
+      team: task.team?._id || task.team || "",
+      assignedTo: task.assignedTo?._id || task.assignedTo || "",
     });
     setErrorMessage("");
     setSuccessMessage("");
@@ -157,6 +188,16 @@ function Task() {
     setErrorMessage("");
   }
 
+  // Determine available assignees based on selected team in form
+  const formAssigneeOptions = useMemo(() => {
+    if (!formData.team) return directory;
+    const selectedTeam = teams.find((t) => t._id === formData.team);
+    if (!selectedTeam) return directory;
+    return (selectedTeam.members || [])
+      .map((m) => m.user)
+      .filter((u) => u && u._id);
+  }, [directory, formData.team, teams]);
+
   async function handleSubmit(event) {
     event.preventDefault();
     setErrorMessage("");
@@ -168,13 +209,18 @@ function Task() {
       return;
     }
 
-    // Never send owner or userId from the client; backend derives ownership from JWT.
+    const isPrivate = formData.taskMode === "private";
     const payload = {
       title: trimmedTitle,
       description: formData.description.trim(),
       status: formData.status,
       priority: formData.priority,
       dueDate: formData.dueDate ? formData.dueDate : null,
+      progress: Number(formData.progress) || 0,
+      isPrivate,
+      project: isPrivate ? null : formData.project || null,
+      team: isPrivate ? null : formData.team || null,
+      assignedTo: isPrivate ? null : formData.assignedTo || null,
     };
 
     setSubmitting(true);
@@ -205,26 +251,31 @@ function Task() {
       }
     } catch (error) {
       setErrorMessage(
-        error.response?.data?.message || "Failed to save task. Please try again."
+        error.response?.data?.message ||
+          "Failed to save task. Please try again."
       );
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleDelete(taskId) {
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     setErrorMessage("");
     setSuccessMessage("");
-    setDeletingId(taskId);
 
     try {
-      const response = await API.delete(`/api/tasks/${taskId}`);
+      const response = await API.delete(`/api/tasks/${deleteTarget._id}`);
       if (response.data?.success) {
-        setTasks((prev) => prev.filter((item) => item._id !== taskId));
-        if (editingTaskId === taskId) {
+        setTasks((prev) =>
+          prev.filter((item) => item._id !== deleteTarget._id)
+        );
+        if (editingTaskId === deleteTarget._id) {
           setEditingTaskId(null);
           setFormData(INITIAL_FORM);
         }
+        setDeleteTarget(null);
         setSuccessMessage("Task deleted successfully.");
       } else {
         setErrorMessage(response.data?.message || "Failed to delete task.");
@@ -234,69 +285,97 @@ function Task() {
         error.response?.data?.message || "Failed to delete task."
       );
     } finally {
-      setDeletingId(null);
+      setDeleting(false);
     }
   }
 
-  function handleLogout() {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    navigate("/", { replace: true });
+  const tabCounts = useMemo(() => {
+    const uid = user?.id;
+    return {
+      all: tasks.length,
+      my: tasks.filter(
+        (t) =>
+          (t.owner?._id || t.owner) === uid ||
+          (t.assignedTo?._id || t.assignedTo) === uid
+      ).length,
+      team: tasks.filter((t) => !t.isPrivate && Boolean(t.team)).length,
+      project: tasks.filter((t) => !t.isPrivate && Boolean(t.project)).length,
+      unassigned: tasks.filter(
+        (t) => !t.isPrivate && !t.assignedTo && (t.project || t.team)
+      ).length,
+      private: tasks.filter((t) => Boolean(t.isPrivate)).length,
+    };
+  }, [tasks, user?.id]);
+
+  const filteredTasks = useMemo(() => {
+    const uid = user?.id;
+    return tasks.filter((task) => {
+      if (activeTab === "my") {
+        const isMine =
+          (task.owner?._id || task.owner) === uid ||
+          (task.assignedTo?._id || task.assignedTo) === uid;
+        if (!isMine) return false;
+      } else if (activeTab === "team") {
+        if (task.isPrivate || !task.team) return false;
+      } else if (activeTab === "project") {
+        if (task.isPrivate || !task.project) return false;
+      } else if (activeTab === "unassigned") {
+        if (task.isPrivate || task.assignedTo || (!task.project && !task.team))
+          return false;
+      } else if (activeTab === "private") {
+        if (!task.isPrivate) return false;
+      }
+
+      if (filterProject && (task.project?._id || task.project) !== filterProject)
+        return false;
+      if (filterTeam && (task.team?._id || task.team) !== filterTeam)
+        return false;
+      if (filterAssignee === "unassigned") {
+        if (task.assignedTo) return false;
+      } else if (
+        filterAssignee &&
+        (task.assignedTo?._id || task.assignedTo) !== filterAssignee
+      ) {
+        return false;
+      }
+      if (filterStatus && task.status !== filterStatus) return false;
+      if (filterPriority && task.priority !== filterPriority) return false;
+
+      return true;
+    });
+  }, [
+    activeTab,
+    filterAssignee,
+    filterPriority,
+    filterProject,
+    filterStatus,
+    filterTeam,
+    tasks,
+    user?.id,
+  ]);
+
+  function clearFilters() {
+    setFilterProject("");
+    setFilterTeam("");
+    setFilterAssignee("");
+    setFilterStatus("");
+    setFilterPriority("");
   }
 
   return (
-    <div className="min-h-screen bg-cyan-50 p-6">
-      <nav className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-white p-4 shadow">
-        <div className="flex flex-wrap items-center gap-4">
-          <Link to="/dashboard" className="text-slate-700 hover:text-blue-600">
-            Dashboard
-          </Link>
-          <Link to="/project" className="text-slate-700 hover:text-blue-600">
-            Project
-          </Link>
-          <Link to="/task" className="font-semibold text-blue-600">
-            Task
-          </Link>
-          <Link to="/client" className="text-slate-700 hover:text-blue-600">
-            Client
-          </Link>
-          <Link to="/calendar" className="text-slate-700 hover:text-blue-600">
-            Calendar
-          </Link>
-          <Link to="/team" className="text-slate-700 hover:text-blue-600">
-            Team
-          </Link>
-          <Link to="/settings" className="text-slate-700 hover:text-blue-600">
-            Settings
-          </Link>
-          {isAdmin && (
-            <Link
-              to="/admin/dashboard"
-              className="font-semibold text-amber-700 hover:underline"
-            >
-              Admin Panel
-            </Link>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
-        >
-          Logout
-        </button>
-      </nav>
+    <div className="min-h-screen bg-cyan-50 p-4 sm:p-6">
+      <AppNav />
 
-      <div className="mx-auto max-w-5xl space-y-6">
+      <div className="mx-auto max-w-6xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-6 shadow">
           <div>
             <h1 className="text-2xl font-bold text-blue-600">
-              {isAdmin ? "Task Management (Admin Mode)" : "My Private Tasks"}
+              {isAdmin ? "Task Management (Admin Mode)" : "Task Management"}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
               {isAdmin
-                ? "Verified admin session: you can view, update, and delete tasks across all users."
-                : "Your tasks are private and accessible only with your authenticated session."}
+                ? "Verified admin session: manage private tasks, team tasks, and project tasks across all users."
+                : "Manage your private personal tasks alongside shared team and project tasks."}
             </p>
           </div>
           {isAdmin && (
@@ -308,7 +387,8 @@ function Task() {
 
         {isAdmin && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
-            Admin Mode Active — You are viewing and managing all users&apos; tasks.
+            Admin Mode Active — You are viewing and managing all users&apos;
+            tasks.
           </div>
         )}
 
@@ -330,23 +410,60 @@ function Task() {
           </div>
         )}
 
+        {/* Create / Edit Task Form */}
         <form
           onSubmit={handleSubmit}
           className="rounded-xl bg-white p-6 shadow space-y-4"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-slate-800">
               {editingTaskId ? "Edit Task" : "Create New Task"}
             </h2>
-            {editingTaskId && (
-              <button
-                type="button"
-                onClick={handleCancelEdit}
-                className="text-sm font-medium text-slate-600 hover:text-slate-900 underline"
-              >
-                Cancel Edit
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      taskMode: "private",
+                      project: "",
+                      team: "",
+                      assignedTo: "",
+                    }))
+                  }
+                  className={`rounded-md px-3 py-1 transition ${
+                    formData.taskMode === "private"
+                      ? "bg-white text-blue-600 shadow-xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Private Personal Task
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormData((prev) => ({ ...prev, taskMode: "shared" }))
+                  }
+                  className={`rounded-md px-3 py-1 transition ${
+                    formData.taskMode === "shared"
+                      ? "bg-white text-blue-600 shadow-xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Team / Project Task
+                </button>
+              </div>
+              {editingTaskId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  className="text-sm font-medium text-slate-600 hover:text-slate-900 underline"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -380,7 +497,7 @@ function Task() {
               <textarea
                 id="task-description"
                 name="description"
-                rows={3}
+                rows={2}
                 maxLength={2000}
                 value={formData.description}
                 onChange={handleChange}
@@ -388,6 +505,67 @@ function Task() {
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
               />
             </div>
+
+            {formData.taskMode === "shared" && (
+              <>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-slate-700">
+                    Project (Optional)
+                  </label>
+                  <select
+                    name="project"
+                    value={formData.project}
+                    onChange={handleChange}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+                  >
+                    <option value="">No Project</option>
+                    {projects.map((p) => (
+                      <option key={p._id} value={p._id}>
+                        {p.name} ({p.status})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-slate-700">
+                    Assigned Team
+                  </label>
+                  <select
+                    name="team"
+                    value={formData.team}
+                    onChange={handleChange}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+                  >
+                    <option value="">No Team</option>
+                    {teams.map((t) => (
+                      <option key={t._id} value={t._id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-slate-700">
+                    Assign To Teammate
+                  </label>
+                  <select
+                    name="assignedTo"
+                    value={formData.assignedTo}
+                    onChange={handleChange}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+                  >
+                    <option value="">Unassigned</option>
+                    {formAssigneeOptions.map((u) => (
+                      <option key={u._id} value={u._id}>
+                        {u.name} ({u.email})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
 
             <div>
               <label
@@ -445,6 +623,22 @@ function Task() {
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
               />
             </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">
+                Progress ({formData.progress}%)
+              </label>
+              <input
+                type="range"
+                name="progress"
+                min={0}
+                max={100}
+                step={5}
+                value={formData.progress}
+                onChange={handleChange}
+                className="w-full accent-blue-600"
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -473,10 +667,11 @@ function Task() {
           </div>
         </form>
 
-        <section className="rounded-xl bg-white p-6 shadow">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        {/* Task Views & Filters */}
+        <section className="rounded-xl bg-white p-6 shadow space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-slate-800">
-              {isAdmin ? "All Users' Tasks" : "Your Tasks"} ({tasks.length})
+              Tasks ({filteredTasks.length})
             </h2>
             <button
               type="button"
@@ -488,21 +683,115 @@ function Task() {
             </button>
           </div>
 
+          {/* Separation Tabs */}
+          <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+            {TABS.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                  activeTab === tab.key
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {tab.label} ({tabCounts[tab.key] || 0})
+              </button>
+            ))}
+          </div>
+
+          {/* Multi-criteria Filters */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <select
+              value={filterProject}
+              onChange={(e) => setFilterProject(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-700"
+            >
+              <option value="">All Projects</option>
+              {projects.map((p) => (
+                <option key={p._id} value={p._id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filterTeam}
+              onChange={(e) => setFilterTeam(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-700"
+            >
+              <option value="">All Teams</option>
+              {teams.map((t) => (
+                <option key={t._id} value={t._id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filterAssignee}
+              onChange={(e) => setFilterAssignee(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-700"
+            >
+              <option value="">All Assignees</option>
+              <option value="unassigned">Unassigned Only</option>
+              {directory.map((u) => (
+                <option key={u._id} value={u._id}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-700"
+            >
+              <option value="">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="in-progress">In Progress</option>
+              <option value="completed">Completed</option>
+            </select>
+
+            <select
+              value={filterPriority}
+              onChange={(e) => setFilterPriority(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-700"
+            >
+              <option value="">All Priorities</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Clear Filters
+            </button>
+          </div>
+
           {loading ? (
             <div className="py-10 text-center text-slate-500">
               Loading tasks...
             </div>
-          ) : tasks.length === 0 ? (
+          ) : filteredTasks.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 py-10 text-center text-slate-500">
-              No tasks found. Create your first task above.
+              No tasks match your current view or filters.
             </div>
           ) : (
             <div className="space-y-4">
-              {tasks.map((task) => {
+              {filteredTasks.map((task) => {
                 const ownerDisplay =
                   task.owner && typeof task.owner === "object"
                     ? `${task.owner.name || "Unknown"} (${task.owner.email || task.owner._id})`
                     : null;
+                const overdue = isTaskOverdue(task);
+                const progressValue =
+                  task.progress ?? (task.status === "completed" ? 100 : 0);
 
                 return (
                   <article
@@ -511,9 +800,20 @@ function Task() {
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1">
-                        <h3 className="text-base font-semibold text-slate-900">
-                          {task.title}
-                        </h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-semibold text-slate-900">
+                            {task.title}
+                          </h3>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                              task.isPrivate
+                                ? "bg-slate-100 text-slate-600"
+                                : "bg-blue-50 text-blue-700"
+                            }`}
+                          >
+                            {task.isPrivate ? "Private" : "Shared"}
+                          </span>
+                        </div>
                         {task.description && (
                           <p className="text-sm text-slate-600 whitespace-pre-line">
                             {task.description}
@@ -522,23 +822,51 @@ function Task() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${
-                            STATUS_BADGE_STYLES[task.status] ||
-                            "bg-slate-100 text-slate-700 border-slate-300"
-                          }`}
-                        >
-                          {task.status}
-                        </span>
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${
-                            PRIORITY_BADGE_STYLES[task.priority] ||
-                            "bg-slate-100 text-slate-700 border-slate-300"
-                          }`}
-                        >
-                          {task.priority} priority
+                        <StatusBadge status={task.status} />
+                        {overdue && <StatusBadge status="Overdue" />}
+                        <PriorityBadge priority={task.priority} />
+                      </div>
+                    </div>
+
+                    {/* Integration metadata */}
+                    {!task.isPrivate && (
+                      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                        {task.project && (
+                          <Link
+                            to={`/project/${task.project._id || task.project}`}
+                            className="rounded bg-slate-100 px-2 py-1 font-medium text-blue-700 hover:underline"
+                          >
+                            Project: {task.project.name || "Project"}
+                          </Link>
+                        )}
+                        {task.team && (
+                          <Link
+                            to={`/team/${task.team._id || task.team}`}
+                            className="rounded bg-slate-100 px-2 py-1 font-medium text-slate-700 hover:underline"
+                          >
+                            Team: {task.team.name || "Team"}
+                          </Link>
+                        )}
+                        <span className="rounded bg-slate-100 px-2 py-1">
+                          Assignee:{" "}
+                          <strong>
+                            {task.assignedTo?.name || "Unassigned"}
+                          </strong>
                         </span>
                       </div>
+                    )}
+
+                    {/* Progress bar */}
+                    <div className="mt-3 flex items-center gap-3">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-blue-600 transition-all"
+                          style={{ width: `${progressValue}%` }}
+                        />
+                      </div>
+                      <span className="text-xs font-medium text-slate-600">
+                        {progressValue}%
+                      </span>
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-500">
@@ -564,11 +892,10 @@ function Task() {
                         </button>
                         <button
                           type="button"
-                          disabled={deletingId === task._id}
-                          onClick={() => handleDelete(task._id)}
-                          className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
+                          onClick={() => setDeleteTarget(task)}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                         >
-                          {deletingId === task._id ? "Deleting..." : "Delete"}
+                          Delete
                         </button>
                       </div>
                     </div>
@@ -579,6 +906,17 @@ function Task() {
           )}
         </section>
       </div>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Task"
+        description={`Are you sure you want to delete "${deleteTarget?.title}"?`}
+        confirmLabel="Delete Task"
+        variant="danger"
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

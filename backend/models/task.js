@@ -38,6 +38,31 @@ const taskSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    progress: {
+      type: Number,
+      min: [0, "Progress must be between 0 and 100"],
+      max: [100, "Progress must be between 0 and 100"],
+      default: 0,
+    },
+    isPrivate: {
+      type: Boolean,
+      default: true,
+    },
+    project: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Project",
+      default: null,
+    },
+    team: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Team",
+      default: null,
+    },
+    assignedTo: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     owner: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -50,6 +75,9 @@ const taskSchema = new mongoose.Schema(
 );
 
 taskSchema.index({ owner: 1, createdAt: -1 });
+taskSchema.index({ project: 1, createdAt: -1 });
+taskSchema.index({ team: 1, createdAt: -1 });
+taskSchema.index({ assignedTo: 1, createdAt: -1 });
 
 module.exports = mongoose.model("Task", taskSchema);
 module.exports.TASK_STATUSES = TASK_STATUSES;
